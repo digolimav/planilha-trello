@@ -94,6 +94,9 @@ tr.gap .datebtn{color:#ae2a19;font-weight:600}
 .dz{display:inline-flex;gap:3px;flex-wrap:wrap}
 .dz button{padding:3px 9px;font-size:12px}
 .dz button[aria-pressed="true"]{background:#5b3a8c;color:#fff;border-color:#5b3a8c}
+.skipbtn{font-size:12px;padding:3px 10px;border:1px solid #f5c2bd;background:#fff;color:#ae2a19;border-radius:999px;cursor:pointer}
+.skipbtn:hover{background:#ffeceb}
+.skiph{font-size:13px;margin:14px 0 2px}
 .gl input[type=time]{font:inherit;font-size:13px;padding:3px 6px;border:1px solid var(--line);border-radius:6px}
 </style>
 </head>
@@ -191,6 +194,7 @@ function startTable() {
       S.board = r[0]; S.lists = r[1]; S.cards = r[2];
       try { S.regras = (await t.get("board", "shared", "regras")) || {}; var me = await t.member("fullName"); S.admin = /rodrigo/i.test(me.fullName || ""); } catch (e) { S.regras = {}; }
       try { S.grade = (await t.get("board", "shared", "grade")) || {}; } catch (e) { S.grade = {}; }
+      try { S.pulados = (await t.get("board", "shared", "pulados")) || {}; } catch (e) { S.pulados = {}; }
       if (!S.prefsLoaded) { await loadPrefs(); S.prefsLoaded = true; }
       S.labels = S.labels.filter(function (id) { return (S.board.labels || []).some(function (l) { return l.id === id; }); });
       S.listSel = S.listSel.filter(function (id) { return S.lists.some(function (l) { return l.id === id; }); });
@@ -646,10 +650,21 @@ function startTable() {
       for (var w = new Date(W0); w < end; w = addDays(w, 7)) g.d.forEach(function (di) {
         var dt = addDays(w, di); if (dt < today || dt >= end) return;
         var has = all.some(function (c) { var d = postDate(c); return d && iso(d) === iso(dt) && (c.labels || []).some(function (x) { return x.name === l.name; }); });
-        if (!has) out.push({ gap: true, lab: l, h: g.h, date: dt });
+        if (!has && !isSkipped(l, dt)) out.push({ gap: true, lab: l, h: g.h, date: dt });
       });
     });
     return out;
+  }
+  /* dias do cronograma marcados como "não vai ter vídeo" (vídeo adiantado, atrasado de propósito ou dia sem tema): somem do alerta vermelho */
+  function skipKey(l, d) { return l.id.slice(-8) + "|" + iso(d); }
+  function isSkipped(l, d) { return !!(S.pulados || {})[skipKey(l, d)]; }
+  async function skipGap(l, d, on) {
+    var all = Object.assign({}, S.pulados || {}), today = iso(new Date());
+    Object.keys(all).forEach(function (k) { if (k.split("|")[1] < today) delete all[k]; });
+    if (on) all[skipKey(l, d)] = 1; else delete all[skipKey(l, d)];
+    S.pulados = all;
+    try { await t.set("board", "shared", "pulados", all); } catch (e) {}
+    renderTable();
   }
   async function saveGrade(l, g) {
     var all = {};
@@ -675,6 +690,15 @@ function startTable() {
         tm.addEventListener("change", function () { saveGrade(l, { d: g.d, h: tm.value }).then(draw); });
         kids.push(h("div", { class: "gl" }, [h("span", { class: "lab", style: "background:" + cc[0] + ";color:" + cc[1], text: l.name }), dz, tm]));
       });
+      var today0 = iso(new Date()), skips = Object.keys(S.pulados || {}).filter(function (k) { return k.split("|")[1] >= today0; }).sort(function (a, b) { return a.split("|")[1] < b.split("|")[1] ? -1 : 1; });
+      if (skips.length) {
+        kids.push(h("h3", { class: "skiph", text: "Dias marcados como \"não vai ter vídeo\"" }));
+        skips.forEach(function (k) {
+          var p = k.split("|"), l = chanLabels().find(function (x) { return x.id.slice(-8) === p[0]; }); if (!l) return;
+          var d = new Date(p[1] + "T12:00:00"), cc = col(l.color);
+          kids.push(h("div", { class: "gl" }, [h("span", { class: "lab", style: "background:" + cc[0] + ";color:" + cc[1], text: l.name }), h("span", { text: DIAS[d.getDay()] + " " + dd(d) }), h("button", { text: "Desfazer", onclick: function () { skipGap(l, d, false).then(draw); } })]));
+        });
+      }
       kids.push(h("div", { class: "foot" }, [h("button", { class: "primary", text: "Fechar", onclick: close })]));
       box.replaceChildren.apply(box, kids);
     }
@@ -729,7 +753,7 @@ function startTable() {
           h("td", { class: "name" }, [h("div", { class: "nm" }, [h("span", { style: "width:16px;flex:none" }), h("div", {}, [h("b", { text: "Falta vídeo" }), h("span", { class: "sub", text: "Dia do cronograma do " + c.lab.name + " ainda sem vídeo" })])])]),
           h("td", { class: "fit" }, [h("span", { class: "lab", style: "background:" + gc[0] + ";color:" + gc[1], text: c.lab.name })]),
           h("td", { class: "fit" }, [h("span", { class: "datebtn" }, [h("span", { class: "wd", text: gwd }), h("span", { text: dd(pd) + (c.h ? " · " + c.h : "") })])]),
-          h("td", { colspan: Math.max(1, S.fields.length) })
+          h("td", { colspan: Math.max(1, S.fields.length) }, [h("button", { class: "skipbtn", text: "Não vai ter vídeo neste dia", title: "Tira o alerta deste dia. Dá para desfazer no botão Cronograma.", onclick: function () { skipGap(c.lab, c.date, true); } })])
         ]));
         return;
       }
